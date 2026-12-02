@@ -1,5 +1,7 @@
 # Mi Transfer
 
+[![Donar con PayPal](https://img.shields.io/badge/Donar-PayPal-00457C?style=for-the-badge&logo=paypal&logoColor=white)](https://paypal.me/elamit13)
+
 Gestor nativo todo-en-uno para **Linux Mint** (y Ubuntu/Debian) que combina **descargas aceleradas**, **subidas multi-cuenta a la nube**, **explorador integrado de carpetas en la nube con arrastrar y soltar** e **integración estilo IDM para Firefox**.
 
 Construido con **Python 3**, **GTK4**, **WebKit2**, **aria2c JSON-RPC**, **yt-dlp / ffmpeg** y almacenamiento local cifrado con **AES-256-GCM**.
@@ -105,3 +107,11 @@ python3 main.py
 
 ### Aviso
 # Hecho totalmente con IA.
+
+---
+
+## Apoya el proyecto
+
+Si **Mi Transfer** te resulta útil y quieres apoyar su desarrollo:
+
+[![Apoyar con PayPal](https://img.shields.io/badge/Apoyar%20con%20PayPal-Donar-00457C?style=for-the-badge&logo=paypal&logoColor=white)](https://paypal.me/elamit13)
