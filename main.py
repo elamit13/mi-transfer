@@ -64,6 +64,7 @@ _bootstrap_local_environment()
 import asyncio
 from core.account_vault import UPLOAD_PROVIDERS
 from core.engine import DownloadEngine
+from core.firefox_extension_manager import ensure_firefox_extension_installed
 from core.upload_engine import UploadEngine
 from ui.main_window import AsyncEngineRunner, MintDownloaderApp
 
@@ -93,6 +94,8 @@ async def _run_self_test() -> int:
     print(f"  [OK] ffmpeg: {shutil.which('ffmpeg') or 'no encontrado'}")
     print(f"  [OK] Mi Transfer Nube ({len(upload_engine.list_accounts())} cuentas): {prov_names}")
     print(f"  [OK] SQLite DB (WAL): {engine.db_path}")
+    ff_ok, ff_msg = ensure_firefox_extension_installed()
+    print(f"  [{'OK' if ff_ok else 'INFO'}] Firefox IDM: {ff_msg}")
     await upload_engine.shutdown()
     await engine.shutdown()
     print("=== Todos los subsistemas están operativos ===")
@@ -100,6 +103,7 @@ async def _run_self_test() -> int:
 
 
 def main() -> int:
+    ensure_firefox_extension_installed()
     if "--self-test" in sys.argv or "--check" in sys.argv:
         return asyncio.run(_run_self_test())
 

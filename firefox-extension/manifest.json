@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Mi Transfer IDM Integration",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Integración estilo IDM para Mi Transfer: botón flotante sobre videos con selector de resoluciones, detector de streams en la pestaña e intercepción automática de descargas.",
   "icons": {
     "48": "icon.svg",
@@ -33,8 +33,11 @@
   ],
   "browser_specific_settings": {
     "gecko": {
-      "id": "mint-downloader@linuxmint.org",
-      "strict_min_version": "109.0"
+      "id": "{06303dde-84fc-497c-9406-fd8f69330c4f}",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {
+        "required": ["none"]
+      }
     }
   }
 }

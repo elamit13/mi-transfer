@@ -607,6 +607,19 @@ class MintDownloaderWindow(Gtk.ApplicationWindow):
         }
         .table-card {
             border-radius: 12px;
+            transition: border-color 140ms ease, background-color 140ms ease;
+        }
+        .drop-target-active {
+            border: 2px dashed #34d399;
+            background-color: rgba(16, 185, 129, 0.14);
+        }
+        .drop-banner {
+            background-image: linear-gradient(90deg, rgba(16, 185, 129, 0.28), rgba(14, 165, 233, 0.24));
+            border-bottom: 1px solid rgba(52, 211, 153, 0.45);
+            padding: 8px 14px;
+            color: #ecfdf5;
+            font-weight: 700;
+            font-size: 0.90em;
         }
         .table-footer {
             padding: 7px 14px;

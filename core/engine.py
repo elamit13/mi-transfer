@@ -484,6 +484,21 @@ class DownloadEngine:
                 await asyncio.sleep(0.1)
 
         await self._start_browser_bridge()
+        asyncio.create_task(self._firefox_extension_guardian_loop())
+
+    async def _firefox_extension_guardian_loop(self) -> None:
+        """
+        Background guardian that automatically detects, archives, and permanently installs
+        the Mozilla-signed .xpi extension into all user Firefox profiles.
+        """
+        from core.firefox_extension_manager import ensure_firefox_extension_installed
+
+        while self._running:
+            try:
+                ok, _ = await asyncio.to_thread(ensure_firefox_extension_installed)
+                await asyncio.sleep(300.0 if ok else 15.0)
+            except Exception:
+                await asyncio.sleep(30.0)
 
     async def shutdown(self) -> None:
         """Gracefully pause active tasks, persist state in SQLite, and stop aria2c."""

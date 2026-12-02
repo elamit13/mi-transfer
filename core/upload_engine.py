@@ -867,6 +867,7 @@ class UploadEngine:
         remote_folder: str = "",
         auto_start: bool = True,
         remote_folder_id: str = "",
+        remote_subfolder: str = "",
     ) -> List[UploadItem]:
         added: List[UploadItem] = []
         accounts = [self.vault.get_account(aid) for aid in account_ids]
@@ -876,6 +877,7 @@ class UploadEngine:
 
         clean_folder = remote_folder.strip().strip("/\\")
         clean_fid = remote_folder_id.strip()
+        clean_sub = remote_subfolder.strip().strip("/\\")
         for fpath in file_paths:
             if not fpath or not os.path.isfile(fpath):
                 continue
@@ -888,6 +890,8 @@ class UploadEngine:
                 extra_data: Dict[str, Any] = {}
                 if clean_fid:
                     extra_data["remote_folder_id"] = clean_fid
+                if clean_sub:
+                    extra_data["remote_subfolder"] = clean_sub
                 item = UploadItem(
                     id=0,
                     local_path=os.path.abspath(fpath),
@@ -917,20 +921,80 @@ class UploadEngine:
         account_ids: List[int],
         remote_folder: str = "",
         auto_start: bool = True,
+        remote_folder_id: str = "",
     ) -> List[UploadItem]:
         if not folder_path or not os.path.isdir(folder_path):
             return []
         root_name = os.path.basename(os.path.normpath(folder_path))
-        base_remote = f"{remote_folder.strip('/\\')}/{root_name}" if remote_folder.strip("/\\") else root_name
+        clean_base = remote_folder.strip("/\\")
+        base_remote = f"{clean_base}/{root_name}" if clean_base else root_name
+        clean_fid = remote_folder_id.strip()
         added_all: List[UploadItem] = []
         for dirpath, _dirnames, filenames in os.walk(folder_path):
             rel = os.path.relpath(dirpath, folder_path)
             sub_remote = base_remote if rel == "." else f"{base_remote}/{rel.replace(os.sep, '/')}"
+            sub_rel_from_fid = root_name if rel == "." else f"{root_name}/{rel.replace(os.sep, '/')}"
             full_paths = [os.path.join(dirpath, fn) for fn in sorted(filenames)]
             if full_paths:
                 added_all.extend(
-                    await self.add_files(full_paths, account_ids, remote_folder=sub_remote, auto_start=False)
+                    await self.add_files(
+                        full_paths,
+                        account_ids,
+                        remote_folder=sub_remote,
+                        auto_start=False,
+                        remote_folder_id=clean_fid,
+                        remote_subfolder=sub_rel_from_fid if clean_fid else "",
+                    )
                 )
+        if added_all and auto_start:
+            self._schedule_queue()
+        return added_all
+
+    async def add_paths(
+        self,
+        paths: List[str],
+        account_ids: List[int],
+        remote_folder: str = "",
+        auto_start: bool = True,
+        remote_folder_id: str = "",
+    ) -> List[UploadItem]:
+        """Enqueue a mixed list of local files and/or folders (e.g. from drag-and-drop)."""
+        files: List[str] = []
+        folders: List[str] = []
+        seen: set[str] = set()
+        for raw in paths:
+            if not raw:
+                continue
+            ap = os.path.abspath(raw)
+            if ap in seen:
+                continue
+            seen.add(ap)
+            if os.path.isdir(ap):
+                folders.append(ap)
+            elif os.path.isfile(ap):
+                files.append(ap)
+
+        added_all: List[UploadItem] = []
+        if files:
+            added_all.extend(
+                await self.add_files(
+                    files,
+                    account_ids,
+                    remote_folder=remote_folder,
+                    auto_start=False,
+                    remote_folder_id=remote_folder_id,
+                )
+            )
+        for folder in folders:
+            added_all.extend(
+                await self.add_folder(
+                    folder,
+                    account_ids,
+                    remote_folder=remote_folder,
+                    auto_start=False,
+                    remote_folder_id=remote_folder_id,
+                )
+            )
         if added_all and auto_start:
             self._schedule_queue()
         return added_all

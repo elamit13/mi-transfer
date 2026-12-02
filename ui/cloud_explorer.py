@@ -9,7 +9,8 @@ without opening any extra window.
 from __future__ import annotations
 
 import os
-from typing import Callable, List, Optional
+import urllib.parse
+from typing import Any, Callable, List, Optional
 
 import gi
 
@@ -22,6 +23,46 @@ from core.account_vault import CloudAccount
 from core.engine import DownloadEngine
 from core.upload_engine import UploadEngine
 from core.uploaders import CloudEntry
+
+
+def extract_dropped_local_paths(value: Any) -> List[str]:
+    """Extract deduplicated existing local file and directory paths from a GTK4 DropTarget value."""
+    paths: List[str] = []
+    seen: set[str] = set()
+
+    def _add(p: Optional[str]) -> None:
+        if not p:
+            return
+        cleaned = os.path.abspath(p)
+        if cleaned not in seen and os.path.exists(cleaned):
+            seen.add(cleaned)
+            paths.append(cleaned)
+
+    if isinstance(value, Gdk.FileList):
+        for gf in value.get_files():
+            if gf:
+                _add(gf.get_path())
+    elif isinstance(value, Gio.File):
+        _add(value.get_path())
+    elif isinstance(value, str):
+        for raw_line in value.splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("file://"):
+                try:
+                    gf = Gio.File.new_for_uri(line)
+                    p = gf.get_path()
+                    if p:
+                        _add(p)
+                        continue
+                except Exception:
+                    pass
+                parsed = urllib.parse.urlparse(line)
+                _add(urllib.parse.unquote(parsed.path))
+            else:
+                _add(line)
+    return paths
 
 
 class CloudEntryRow(GObject.Object):
@@ -290,6 +331,20 @@ class CloudExplorerPanel:
         table_card.add_css_class("table-card")
         table_card.set_vexpand(True)
         table_card.set_hexpand(True)
+        self._table_card = table_card
+
+        # Visual drop banner shown while dragging local files/folders over this cloud folder
+        self._drop_banner = Gtk.Label(label="⬇ Suelta archivos o carpetas aquí para subir", xalign=0.5)
+        self._drop_banner.add_css_class("drop-banner")
+        self._drop_banner.set_visible(False)
+        table_card.append(self._drop_banner)
+
+        drop_target = Gtk.DropTarget.new(GObject.TYPE_NONE, Gdk.DragAction.COPY)
+        drop_target.set_gtypes([Gdk.FileList.__gtype__, Gio.File.__gtype__, GObject.TYPE_STRING])
+        drop_target.connect("enter", self._on_drag_enter)
+        drop_target.connect("leave", self._on_drag_leave)
+        drop_target.connect("drop", self._on_drop_files)
+        table_card.add_controller(drop_target)
 
         self._content_stack = Gtk.Stack()
         self._content_stack.set_vexpand(True)
@@ -373,7 +428,7 @@ class CloudExplorerPanel:
         self._chk_select_all = Gtk.CheckButton(label="Seleccionar todo")
         self._chk_select_all.connect("toggled", self._on_select_all_toggled)
         self._status_lbl = Gtk.Label(
-            label="Doble clic en carpeta para abrir · Doble clic en archivo para descargar con Mi Transfer",
+            label="Arrastra archivos o carpetas aquí para subir · Doble clic en carpeta para abrir · Doble clic en archivo para descargar",
             xalign=0.0,
         )
         self._status_lbl.set_hexpand(True)
@@ -744,12 +799,79 @@ class CloudExplorerPanel:
                         [acc.id],
                         remote_folder=self._current_folder_path,
                         auto_start=True,
+                        remote_folder_id=self._current_folder_id,
                     )
                 )
                 self.on_show_queue()
 
         chooser.connect("response", _resp)
         chooser.present()
+
+    def _on_drag_enter(self, _target: Gtk.DropTarget, _x: float, _y: float) -> Gdk.DragAction:
+        acc = self._get_active_account()
+        if acc:
+            dest_path = f"/{self._current_folder_path}" if self._current_folder_path else "/Raíz"
+            self._drop_banner.set_text(
+                f"⬇ Suelta archivos o carpetas aquí para subir a {acc.display_title} › {dest_path}"
+            )
+        else:
+            self._drop_banner.set_text("⬇ Suelta aquí para elegir una cuenta y subir")
+        self._drop_banner.set_visible(True)
+        self._table_card.add_css_class("drop-target-active")
+        return Gdk.DragAction.COPY
+
+    def _on_drag_leave(self, _target: Gtk.DropTarget) -> None:
+        self._drop_banner.set_visible(False)
+        self._table_card.remove_css_class("drop-target-active")
+
+    def _on_drop_files(self, _target: Gtk.DropTarget, value: Any, _x: float, _y: float) -> bool:
+        self._drop_banner.set_visible(False)
+        self._table_card.remove_css_class("drop-target-active")
+
+        paths = extract_dropped_local_paths(value)
+        if not paths:
+            return False
+
+        acc = self._get_active_account()
+        if not acc:
+            accounts = self.upload_engine.list_accounts()
+            if accounts:
+                acc = accounts[0]
+                self._active_account_id = acc.id
+            else:
+                self.on_add_account(None)
+                return False
+
+        dest_label = f"/{self._current_folder_path}" if self._current_folder_path else "/Raíz"
+        self._status_lbl.set_text(
+            f"⏳ Encolando {len(paths)} elemento(s) arrastrado(s) hacia {acc.display_title} ({dest_label})..."
+        )
+        fut = self.submit(
+            self.upload_engine.add_paths(
+                paths,
+                [acc.id],
+                remote_folder=self._current_folder_path,
+                auto_start=True,
+                remote_folder_id=self._current_folder_id,
+            )
+        )
+
+        def _done() -> bool:
+            try:
+                added = fut.result()
+                if added:
+                    self._status_lbl.set_text(
+                        f"✓ Subiendo {len(added)} archivo(s) a {acc.display_title} ({dest_label})."
+                    )
+                    self.on_show_queue()
+                else:
+                    self._status_lbl.set_text("⚠ No se encontraron archivos válidos para subir.")
+            except Exception as exc:
+                self._status_lbl.set_text(f"⚠ Error al iniciar subida: {exc}")
+            return False
+
+        fut.add_done_callback(lambda _f: GLib.idle_add(_done))
+        return True
 
     def _on_download_selected(self, _btn) -> None:
         rows = [r for r in self._selected_rows() if not r.is_folder]

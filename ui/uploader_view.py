@@ -11,7 +11,7 @@ import asyncio
 import os
 import re
 import shutil
-from typing import Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 import gi
 
@@ -29,7 +29,7 @@ from core.account_vault import (
 from core.engine import DownloadEngine
 from core.upload_engine import UploadEngine, UploadItem
 from core.uploaders import parse_google_credentials_json
-from ui.cloud_explorer import CloudExplorerPanel
+from ui.cloud_explorer import CloudExplorerPanel, extract_dropped_local_paths
 
 
 _SPLIT_ARCH_RE = re.compile(r"\.(?:zip|rar|7z)\.\d{3}$")
@@ -657,6 +657,22 @@ class UploaderPanel:
         table_card.add_css_class("table-card")
         table_card.set_vexpand(True)
         table_card.set_hexpand(True)
+        self._queue_table_card = table_card
+
+        self._queue_drop_banner = Gtk.Label(
+            label="⬇ Suelta archivos o carpetas aquí para subir inmediatamente",
+            xalign=0.5,
+        )
+        self._queue_drop_banner.add_css_class("drop-banner")
+        self._queue_drop_banner.set_visible(False)
+        table_card.append(self._queue_drop_banner)
+
+        q_drop = Gtk.DropTarget.new(GObject.TYPE_NONE, Gdk.DragAction.COPY)
+        q_drop.set_gtypes([Gdk.FileList.__gtype__, Gio.File.__gtype__, GObject.TYPE_STRING])
+        q_drop.connect("enter", self._on_queue_drag_enter)
+        q_drop.connect("leave", self._on_queue_drag_leave)
+        q_drop.connect("drop", self._on_queue_drop)
+        table_card.add_controller(q_drop)
 
         self.list_store = Gio.ListStore.new(UploadRowObject)
         self.custom_filter = Gtk.CustomFilter.new(self._filter_row, None)
@@ -1085,6 +1101,15 @@ class UploaderPanel:
                     self._select_cloud_account_view(aid)
 
                 btn.connect("clicked", _on_acc_click)
+
+                # Allow dragging local files or folders directly onto any sidebar cloud account
+                sb_drop = Gtk.DropTarget.new(GObject.TYPE_NONE, Gdk.DragAction.COPY)
+                sb_drop.set_gtypes([Gdk.FileList.__gtype__, Gio.File.__gtype__, GObject.TYPE_STRING])
+                sb_drop.connect("enter", lambda _t, _x, _y, b=btn: (b.add_css_class("drop-target-active"), Gdk.DragAction.COPY)[1])
+                sb_drop.connect("leave", lambda _t, b=btn: b.remove_css_class("drop-target-active"))
+                sb_drop.connect("drop", lambda _t, val, _x, _y, aid=acc.id, b=btn: self._on_sidebar_account_drop(b, aid, val))
+                btn.add_controller(sb_drop)
+
                 self._sidebar_accounts_box.append(btn)
                 self._sidebar_account_widgets[acc.id] = btn
 
@@ -1286,6 +1311,102 @@ class UploaderPanel:
                     return
         self._open_path_cb(os.path.expanduser("~"))
 
+    # ------------------------------------------------------------------
+    # Drag-and-Drop Upload Handlers (Upload Queue & Sidebar Accounts)
+    # ------------------------------------------------------------------
+
+    def _resolve_quick_drop_account(self) -> Optional[CloudAccount]:
+        accounts = self.engine.list_accounts()
+        if not accounts:
+            return None
+        if self._active_account_filter_id > 0:
+            for a in accounts:
+                if a.id == self._active_account_filter_id:
+                    return a
+        if self._active_cloud_account_id > 0:
+            for a in accounts:
+                if a.id == self._active_cloud_account_id:
+                    return a
+        if len(accounts) == 1:
+            return accounts[0]
+        return None
+
+    def _on_queue_drag_enter(self, _target: Gtk.DropTarget, _x: float, _y: float) -> Gdk.DragAction:
+        acc = self._resolve_quick_drop_account()
+        if acc:
+            pinned = self.engine.get_default_remote_folder(acc.id)
+            dest = f"/{pinned}" if pinned else "/Raíz"
+            self._queue_drop_banner.set_text(
+                f"⬇ Suelta archivos o carpetas aquí para subir a {acc.display_title} ({dest})"
+            )
+        else:
+            self._queue_drop_banner.set_text(
+                "⬇ Suelta archivos o carpetas aquí para subir a tus cuentas en la nube"
+            )
+        self._queue_drop_banner.set_visible(True)
+        self._queue_table_card.add_css_class("drop-target-active")
+        return Gdk.DragAction.COPY
+
+    def _on_queue_drag_leave(self, _target: Gtk.DropTarget) -> None:
+        self._queue_drop_banner.set_visible(False)
+        self._queue_table_card.remove_css_class("drop-target-active")
+
+    def _on_queue_drop(self, _target: Gtk.DropTarget, value: Any, _x: float, _y: float) -> bool:
+        self._queue_drop_banner.set_visible(False)
+        self._queue_table_card.remove_css_class("drop-target-active")
+
+        paths = extract_dropped_local_paths(value)
+        if not paths:
+            return False
+
+        accounts = self._ensure_has_accounts_or_prompt()
+        if not accounts:
+            return False
+
+        quick_acc = self._resolve_quick_drop_account()
+        if quick_acc is not None:
+            pinned = self.engine.get_default_remote_folder(quick_acc.id)
+            self.submit(
+                self.engine.add_paths(
+                    paths,
+                    [quick_acc.id],
+                    remote_folder=pinned,
+                    auto_start=True,
+                )
+            )
+            dest = f"/{pinned}" if pinned else "/Raíz"
+            self.lbl_selection_info.set_text(
+                f"✓ Subiendo {len(paths)} elemento(s) a {quick_acc.display_title} ({dest})"
+            )
+            return True
+
+        self._show_upload_destination_dialog(paths, is_folder=False, accounts=accounts)
+        return True
+
+    def _on_sidebar_account_drop(self, btn: Gtk.Widget, account_id: int, value: Any) -> bool:
+        btn.remove_css_class("drop-target-active")
+        paths = extract_dropped_local_paths(value)
+        if not paths:
+            return False
+        acc = self.engine.vault.get_account(account_id)
+        if not acc:
+            return False
+        pinned = self.engine.get_default_remote_folder(acc.id)
+        self.submit(
+            self.engine.add_paths(
+                paths,
+                [acc.id],
+                remote_folder=pinned,
+                auto_start=True,
+            )
+        )
+        self._show_upload_queue_view()
+        dest = f"/{pinned}" if pinned else "/Raíz"
+        self.lbl_selection_info.set_text(
+            f"✓ Subiendo {len(paths)} elemento(s) a {acc.display_title} ({dest})"
+        )
+        return True
+
     def _on_row_activated(self, _cv: Gtk.ColumnView, position: int) -> None:
         ro: UploadRowObject = self.filter_list_model.get_item(position)
         if not ro:
@@ -1470,7 +1591,7 @@ class UploaderPanel:
             if is_folder:
                 self.submit(self.engine.add_folder(paths[0], chosen_ids, remote_folder=rem_folder, auto_start=True))
             else:
-                self.submit(self.engine.add_files(paths, chosen_ids, remote_folder=rem_folder, auto_start=True))
+                self.submit(self.engine.add_paths(paths, chosen_ids, remote_folder=rem_folder, auto_start=True))
             dialog.destroy()
 
         btn_cancel.connect("clicked", lambda *_: dialog.destroy())

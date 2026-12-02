@@ -962,11 +962,12 @@ class GDriveUploader(BaseCloudUploader):
         session: aiohttp.ClientSession,
         headers: Dict[str, str],
         remote_folder: str,
+        base_parent_id: str = "root",
     ) -> Optional[str]:
         parts = [p.strip() for p in remote_folder.strip("/\\").split("/") if p.strip()]
+        parent_id = base_parent_id.strip() or "root"
         if not parts:
-            return None
-        parent_id = "root"
+            return None if parent_id == "root" else parent_id
         for name in parts:
             escaped = name.replace("'", "\\'")
             q = (
@@ -1037,11 +1038,12 @@ class GDriveUploader(BaseCloudUploader):
         headers: Dict[str, str],
         api_key: str,
         remote_folder: str,
+        base_parent_id: str = "root",
     ) -> str:
         parts = [p.strip() for p in remote_folder.strip("/\\").split("/") if p.strip()]
+        parent_id = base_parent_id.strip() or "root"
         if not parts:
-            return "root"
-        parent_id = "root"
+            return parent_id
         for name in parts:
             escaped = name.replace("'", "\\'")
             q = (
@@ -1128,12 +1130,18 @@ class GDriveUploader(BaseCloudUploader):
                 session_uri = ""
 
         if not session_uri:
-            target_parent = str(extra.get("remote_folder_id") or "").strip()
-            if not target_parent:
-                if remote_folder.strip():
-                    target_parent = await self._ensure_folder_web(session, headers, api_key, remote_folder)
-                else:
-                    target_parent = "root"
+            direct_pid = str(extra.get("remote_folder_id") or "").strip()
+            sub_rel = str(extra.get("remote_subfolder") or "").strip()
+            if direct_pid and sub_rel:
+                target_parent = await self._ensure_folder_web(
+                    session, headers, api_key, sub_rel, base_parent_id=direct_pid
+                )
+            elif direct_pid:
+                target_parent = direct_pid
+            elif remote_folder.strip():
+                target_parent = await self._ensure_folder_web(session, headers, api_key, remote_folder)
+            else:
+                target_parent = "root"
             metadata: Dict[str, Any] = {
                 "title": filename,
                 "parents": [{"id": target_parent}],
@@ -1273,7 +1281,11 @@ class GDriveUploader(BaseCloudUploader):
         if not session_uri:
             metadata: Dict[str, Any] = {"name": filename}
             direct_pid = str(extra.get("remote_folder_id") or "").strip()
-            if direct_pid:
+            sub_rel = str(extra.get("remote_subfolder") or "").strip()
+            if direct_pid and sub_rel:
+                folder_id = await self._ensure_folder(session, headers, sub_rel, base_parent_id=direct_pid)
+                metadata["parents"] = [folder_id or direct_pid]
+            elif direct_pid:
                 metadata["parents"] = [direct_pid]
             elif remote_folder.strip():
                 folder_id = await self._ensure_folder(session, headers, remote_folder)

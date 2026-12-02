@@ -9,12 +9,18 @@ __pycache__/
 target/
 *.deb
 *.xpi
+*.zip
 
-# Bases de datos y archivos temporales
+# Bases de datos, credenciales y archivos temporales
 *.db
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
 .vault.key
 sessions/
+amo_api.json
+credentials*.json
+client_secret*.json
+token*.json
+*.env
 .DS_Store
